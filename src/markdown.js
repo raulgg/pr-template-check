@@ -215,6 +215,7 @@ function squash(text) {
 export function extractSections(markdown) {
   const { text, content } = scan(markdown);
   const headings = headingsIn(text);
+  /** @type {(from: number, to: number) => string} */
   const between = (from, to) => squash(content.slice(from, to).join('\n'));
 
   return headings.map((heading, index) => {
