@@ -12,7 +12,7 @@ A section runs from its heading to the next heading of the same or a higher leve
 
 Headings inside code fences and HTML comments don't count, in the template or the description. ATX (`## Title`) and setext (`Title` over `---`) headings both count. CRLF line endings are fine.
 
-When the check fails, it names each missing heading, each heading out of order, and each section not filled in, and writes a table to the job summary.
+When the check fails, it names each missing heading, each heading out of order, and each section not filled in, and writes a table to the job summary. With `comment: true`, it also lists them in a comment on the pull request. See [Comment on the pull request](#comment-on-the-pull-request).
 
 ## Usage
 
@@ -38,6 +38,52 @@ jobs:
 
 The `edited` type runs the check again whenever someone edits the description. Re-running a failed job uses the description from the original event, so edit the description to run the check again.
 
+## Comment on the pull request
+
+By default, problems show as annotations and in the job summary, so people and agents that read only the pull request see a failed check and have to open it. Set `comment: true` to also list the problems in a comment on the pull request:
+
+```yaml
+name: Pull Request Template
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# opened and edited can fire seconds apart. Let only the newest run touch the comment.
+concurrency:
+  group: pull-request-template-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  follows-template:
+    name: Follows the template
+    runs-on: ubuntu-latest
+    steps:
+      - uses: raulgg/pr-template-check@v1
+        with:
+          comment: true
+```
+
+The action keeps one comment per pull request:
+
+- When the check fails, it posts the comment. On later failing runs it edits the same comment, which sends no new notification, and leaves it alone when the problems haven't changed.
+- When the check passes, it deletes the comment. It never comments on a pull request that passes the first time. It deletes rather than hides the comment, because agents that read comments through the API still see hidden ones.
+- When the base commit has no template, it deletes any old comment.
+
+The comment carries a hidden `<!-- pr-template-check -->` marker. The action only touches comments that start with the marker and that its token wrote. With `GITHUB_TOKEN` or a GitHub App token, that means comments by a bot account. With a personal access token, it means comments by the token's user. If several such comments exist, it keeps the newest and deletes the rest.
+
+A comment problem never changes the check result. When the token can't comment (a 403 or 404), the action logs a notice that names the permission it needs. Any other comment error is a warning.
+
+### Forks and Dependabot
+
+On `pull_request` events from forks and from Dependabot, GitHub gives the workflow a read-only token, whatever `permissions` asks for. The check still runs, but the action can't comment, and logs a notice instead.
+
+To comment on those pull requests too, trigger on `pull_request_target` instead of `pull_request`. That event runs in the context of the base branch with a token that can write. It is risky for workflows that check out and run the pull request's code, and safe for this action: it never checks out the pull request's code, and it reads the template from the base commit through the API. Keep the workflow that way. Don't add a checkout of the pull request's head, or any step that runs its code, to a `pull_request_target` workflow.
+
 ## Finding the template
 
 The action reads the template from the pull request's **base** commit through the GitHub API, with no checkout. A pull request can't change the template it is checked against.
@@ -57,7 +103,8 @@ With no template, the action logs a notice and passes.
 | --- | --- | --- |
 | `template-path` | | Path to the template, or to a folder of templates, in the repository. Overrides the search. The check fails when nothing is at this path. |
 | `require-section-content` | `true` | Whether each template section must be filled in. Set it to `false` to check only the headings and their order, for example when a template has sections meant to stay as written. |
-| `token` | `${{ github.token }}` | Token that reads the template. It needs `contents: read`. |
+| `comment` | `false` | Whether to comment on the pull request when the check fails, and delete the comment once it passes. It needs `pull-requests: write`. See [Comment on the pull request](#comment-on-the-pull-request). |
+| `token` | `${{ github.token }}` | Token that reads the template. It needs `contents: read`, and `pull-requests: write` when `comment` is `true`. |
 
 ## Make the check required
 
@@ -80,7 +127,7 @@ With the GitHub CLI, add this rule to the ruleset's `rules`:
 
 ## Security
 
-The description comes from the event payload and never passes through a shell. The action only reads repository contents, so `permissions: contents: read` is enough.
+The description comes from the event payload and never passes through a shell. By default, the action only reads repository contents, so `permissions: contents: read` is enough. With `comment: true`, it also needs `pull-requests: write`, and only creates, edits and deletes its own comment. The action never checks out or runs the pull request's code.
 
 ## Development
 
@@ -97,6 +144,9 @@ The source is split by intent:
 - `src/template.js` finds the templates at the base commit.
 - `src/markdown.js` extracts headings and HTML comments.
 - `src/compare.js` compares the description with the templates.
+- `src/messages.js` words each problem, for the annotations and the comment.
+- `src/comment.js` builds the pull request comment.
+- `src/pr-comment.js` creates, edits and deletes the comment through the API.
 - `src/main.js` reads the event and inputs, and reports the result.
 
 ## License

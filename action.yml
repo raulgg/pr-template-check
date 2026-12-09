@@ -17,8 +17,19 @@ inputs:
       text. Set it to false to check only the headings and their order.
     required: false
     default: 'true'
+  comment:
+    description: >-
+      Whether to comment on the pull request when the check fails. The action keeps one comment that
+      lists the problems, edits it on later failing runs, and deletes it once the description follows
+      the template. It needs the pull-requests write permission. When the token can't comment, as on
+      pull_request events from forks and Dependabot, the action logs a notice and the check result
+      stays the same.
+    required: false
+    default: 'false'
   token:
-    description: Token that reads the template from the base commit. It needs contents read access.
+    description: >-
+      Token that reads the template from the base commit. It needs contents read access, and
+      pull-requests write access when the comment input is true.
     required: false
     default: ${{ github.token }}
 runs:
