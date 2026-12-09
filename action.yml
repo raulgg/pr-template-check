@@ -1,0 +1,20 @@
+name: PR Template Check
+description: Checks that a pull request description keeps the headings of the repository's pull request template, in order.
+author: raulgg
+branding:
+  icon: check-square
+  color: green
+inputs:
+  template-path:
+    description: >-
+      Path to the template in the repository, or to a folder of templates. By default, the action
+      finds pull_request_template.md or PULL_REQUEST_TEMPLATE/ in .github/, the root, or docs/.
+    required: false
+    default: ''
+  token:
+    description: Token that reads the template from the base commit. It needs contents read access.
+    required: false
+    default: ${{ github.token }}
+runs:
+  using: node24
+  main: dist/index.js
