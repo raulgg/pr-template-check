@@ -11,14 +11,21 @@
   },
   "scripts": {
     "build": "ncc build src/index.js -o dist --license licenses.txt",
-    "test": "vitest run"
+    "test": "vitest run",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@actions/core": "3.0.1",
     "@actions/github": "9.1.1"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.4",
     "@vercel/ncc": "0.45.0",
+    "eslint": "10.16.0",
+    "globals": "17.15.0",
+    "typescript": "7.0.2",
     "vitest": "5.1.2"
   }
 }

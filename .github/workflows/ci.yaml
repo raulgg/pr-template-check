@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The Dependabot dist workflow dispatches CI after it pushes a rebuilt dist/.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,6 +21,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
       - run: npm test
       - name: Rebuild dist
         run: npm run build
