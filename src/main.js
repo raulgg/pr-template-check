@@ -4,6 +4,7 @@
 
 import * as actionsCore from '@actions/core';
 import * as actionsGithub from '@actions/github';
+import { matchAuthor, parseAuthorPatterns } from './authors.js';
 import { buildComment } from './comment.js';
 import { compareWithAny, formatHeading } from './compare.js';
 import { describeProblems, describeResult } from './messages.js';
@@ -87,6 +88,14 @@ export async function run({ core = actionsCore, github = actionsGithub } = {}) {
       core.setFailed(
         `Run this action on pull_request or pull_request_target events. This run is for "${github.context.eventName}".`,
       );
+      return;
+    }
+
+    const author = pullRequest.user?.login ?? '';
+    if (matchAuthor(author, parseAuthorPatterns(core.getInput('skip-authors')))) {
+      core.notice(`Skipped: the pull request author ${author} is in skip-authors.`, {
+        title: 'Pull request template',
+      });
       return;
     }
 

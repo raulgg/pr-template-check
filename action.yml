@@ -26,6 +26,14 @@ inputs:
       stays the same.
     required: false
     default: 'false'
+  skip-authors:
+    description: >-
+      Pull request authors to skip, as GitHub logins separated by commas or newlines. Matching
+      ignores case, and * matches any characters, so *[bot] skips every GitHub App bot. For a
+      skipped author, the action logs a notice and passes without reading the template. Empty by
+      default, so nobody is skipped.
+    required: false
+    default: ''
   token:
     description: >-
       Token that reads the template from the base commit. It needs contents read access, and

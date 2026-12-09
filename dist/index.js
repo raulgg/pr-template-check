@@ -29502,7 +29502,7 @@ module.exports = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("util");
 /***/ ((__webpack_module__, __unused_webpack___webpack_exports__, __nccwpck_require__) => {
 
 __nccwpck_require__.a(__webpack_module__, async (__webpack_handle_async_dependencies__, __webpack_async_result__) => { try {
-/* harmony import */ var _main_js__WEBPACK_IMPORTED_MODULE_0__ = __nccwpck_require__(2826);
+/* harmony import */ var _main_js__WEBPACK_IMPORTED_MODULE_0__ = __nccwpck_require__(2493);
 
 
 await (0,_main_js__WEBPACK_IMPORTED_MODULE_0__/* .run */ .e)();
@@ -29512,7 +29512,7 @@ __webpack_async_result__();
 
 /***/ }),
 
-/***/ 2826:
+/***/ 2493:
 /***/ ((__unused_webpack___webpack_module__, __webpack_exports__, __nccwpck_require__) => {
 
 
@@ -37547,6 +37547,41 @@ function getOctokit(token, options, ...additionalPlugins) {
     return new GitHubWithPlugins(getOctokitOptions(token, options));
 }
 //# sourceMappingURL=github.js.map
+;// CONCATENATED MODULE: ./src/authors.js
+// Matches a pull request author against the skip-authors input: logins
+// separated by commas or newlines, compared case-insensitively, where `*`
+// matches any run of characters (so `*[bot]` matches every GitHub App bot).
+
+/**
+ * @param {string} input
+ * @returns {string[]}
+ */
+function parseAuthorPatterns(input) {
+  return input
+    .split(/[,\n]/)
+    .map((pattern) => pattern.trim())
+    .filter(Boolean);
+}
+
+/** @param {string} pattern */
+function toRegExp(pattern) {
+  const source = pattern
+    .split('*')
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('.*');
+  return new RegExp(`^${source}$`, 'i');
+}
+
+/**
+ * Returns the first pattern that matches the login, or undefined.
+ * @param {string} login
+ * @param {string[]} patterns
+ */
+function matchAuthor(login, patterns) {
+  if (!login) return undefined;
+  return patterns.find((pattern) => toRegExp(pattern).test(login));
+}
+
 ;// CONCATENATED MODULE: ./src/comment.js
 // Builds the pull request comment that lists the problems with a description.
 // This module has no API calls; src/pr-comment.js posts what it builds.
@@ -38330,6 +38365,7 @@ async function findTemplates(octokit, at) {
 
 
 
+
 const STATUS_LABELS = {
   found: '✅ Found',
   missing: '❌ Missing',
@@ -38407,6 +38443,14 @@ async function run({ core = core_namespaceObject, github = github_namespaceObjec
       core.setFailed(
         `Run this action on pull_request or pull_request_target events. This run is for "${github.context.eventName}".`,
       );
+      return;
+    }
+
+    const author = pullRequest.user?.login ?? '';
+    if (matchAuthor(author, parseAuthorPatterns(core.getInput('skip-authors')))) {
+      core.notice(`Skipped: the pull request author ${author} is in skip-authors.`, {
+        title: 'Pull request template',
+      });
       return;
     }
 
