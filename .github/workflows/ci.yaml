@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The Dependabot dist workflow dispatches CI after it pushes a rebuilt dist/.
+  workflow_dispatch:
 
 permissions:
   contents: read
