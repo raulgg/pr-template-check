@@ -29502,7 +29502,7 @@ module.exports = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("util");
 /***/ ((__webpack_module__, __unused_webpack___webpack_exports__, __nccwpck_require__) => {
 
 __nccwpck_require__.a(__webpack_module__, async (__webpack_handle_async_dependencies__, __webpack_async_result__) => { try {
-/* harmony import */ var _main_js__WEBPACK_IMPORTED_MODULE_0__ = __nccwpck_require__(5181);
+/* harmony import */ var _main_js__WEBPACK_IMPORTED_MODULE_0__ = __nccwpck_require__(2826);
 
 
 await (0,_main_js__WEBPACK_IMPORTED_MODULE_0__/* .run */ .e)();
@@ -29512,7 +29512,7 @@ __webpack_async_result__();
 
 /***/ }),
 
-/***/ 5181:
+/***/ 2826:
 /***/ ((__unused_webpack___webpack_module__, __webpack_exports__, __nccwpck_require__) => {
 
 
@@ -37547,6 +37547,71 @@ function getOctokit(token, options, ...additionalPlugins) {
     return new GitHubWithPlugins(getOctokitOptions(token, options));
 }
 //# sourceMappingURL=github.js.map
+;// CONCATENATED MODULE: ./src/comment.js
+// Builds the pull request comment that lists the problems with a description.
+// This module has no API calls; src/pr-comment.js posts what it builds.
+
+/** Hidden marker that identifies the action's comment. */
+const MARKER = '<!-- pr-template-check -->';
+
+const RUN_LINK_LABEL = '[See the check run]';
+
+/**
+ * Escapes text so that Markdown shows it as written. HTML comments copied
+ * from the template would otherwise disappear from the comment.
+ * @param {string} text
+ */
+function comment_escape(text) {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * @param {{
+ *   headline: string,
+ *   problems: import('./messages.js').Problems,
+ *   runUrl: string,
+ * }} report
+ * @returns {string}
+ */
+function buildComment({ headline, problems, runUrl }) {
+  const lines = [MARKER, '### ❌ Pull request template', '', comment_escape(headline), ''];
+  for (const { message } of problems.errors) lines.push(`- ${comment_escape(message)}`);
+  if (problems.warnings.length > 0) {
+    lines.push('', 'Warnings:', '');
+    for (const { message } of problems.warnings) lines.push(`- ⚠️ ${comment_escape(message)}`);
+  }
+  lines.push(
+    '',
+    `${RUN_LINK_LABEL}(${runUrl}). This comment updates when the description changes, and goes away once the description follows the template.`,
+  );
+  return lines.join('\n');
+}
+
+/**
+ * Whether a comment body carries the marker.
+ * @param {unknown} body
+ */
+function hasMarker(body) {
+  return typeof body === 'string' && body.trimStart().startsWith(MARKER);
+}
+
+/**
+ * Whether two comment bodies say the same thing. The run link differs on
+ * every run, so it doesn't count: an edit only for a new link would be noise.
+ * @param {string} a
+ * @param {string} b
+ */
+function sameContent(a, b) {
+  const withoutRunLink = (/** @type {string} */ body) =>
+    body
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .filter((line) => !line.startsWith(RUN_LINK_LABEL))
+      .join('\n')
+      .trim();
+  return withoutRunLink(a) === withoutRunLink(b);
+}
+
 ;// CONCATENATED MODULE: ./src/markdown.js
 // Reads the headings and the HTML comments of a Markdown document.
 //
@@ -37957,6 +38022,178 @@ function formatHeading(heading) {
   return `${'#'.repeat(heading.level)} ${heading.text}`;
 }
 
+;// CONCATENATED MODULE: ./src/messages.js
+// Words for the result of a check, shared by the annotations, the job summary
+// and the pull request comment.
+
+
+
+/**
+ * @typedef {{ title: string, message: string }} Problem
+ * @typedef {{ errors: Problem[], warnings: Problem[] }} Problems
+ */
+
+const UNFILLED_REASONS = {
+  empty: 'it is empty',
+  unchanged: "it still has the template's text",
+};
+
+/** @param {string} text */
+function shorten(text, max = 200) {
+  const oneLine = text.replace(/\s+/g, ' ').trim();
+  return oneLine.length > max ? `${oneLine.slice(0, max - 1)}…` : oneLine;
+}
+
+/**
+ * Each problem with the description, as errors that fail the check and
+ * warnings that don't.
+ * @param {{ path: string }} template
+ * @param {import('./compare.js').Comparison} comparison
+ * @returns {Problems}
+ */
+function describeProblems(template, comparison) {
+  const order = comparison.headings.map(({ heading }) => formatHeading(heading)).join(', ');
+  const errors = [
+    ...comparison.missing.map((heading) => ({
+      title: 'Missing heading',
+      message: `Add the "${formatHeading(heading)}" heading from ${template.path}.`,
+    })),
+    ...comparison.outOfOrder.map((heading) => ({
+      title: 'Heading out of order',
+      message: `Move the "${formatHeading(heading)}" heading. The template headings go in this order: ${order}.`,
+    })),
+    ...comparison.unfilled.map(({ heading, reason }) => ({
+      title: 'Section not filled in',
+      message: `Fill in the "${formatHeading(heading)}" section: ${UNFILLED_REASONS[reason]}.`,
+    })),
+  ];
+  const warnings = comparison.leftoverComments.map((comment) => ({
+    title: 'Template comment left in the description',
+    message: `Replace or remove this comment from ${template.path}: ${shorten(comment)}`,
+  }));
+  return { errors, warnings };
+}
+
+/**
+ * One line that says whether the description follows the template.
+ * @param {number} templateCount
+ * @param {{ path: string }} template
+ * @param {import('./compare.js').Comparison} comparison
+ */
+function describeResult(templateCount, template, comparison) {
+  if (comparison.ok) return `The description follows ${template.path}.`;
+  const counts = [
+    comparison.missing.length && `${comparison.missing.length} missing`,
+    comparison.outOfOrder.length && `${comparison.outOfOrder.length} out of order`,
+    comparison.unfilled.length && `${comparison.unfilled.length} not filled in`,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const closest =
+    templateCount > 1
+      ? `The description matches none of the ${templateCount} templates. The closest is ${template.path}`
+      : `The description does not follow ${template.path}`;
+  return `${closest}: ${counts}. Edit the description to fix it.`;
+}
+
+;// CONCATENATED MODULE: ./src/pr-comment.js
+// Creates, updates or deletes the action's comment on the pull request through
+// the issue comments API. It never throws: a comment problem must not change
+// the check's result.
+
+
+
+const TITLE = 'Pull request comment';
+
+const PERMISSION_NOTICE =
+  'Could not update the pull request comment. The comment input needs the token to have the ' +
+  '"pull-requests: write" permission. On pull_request events from forks and Dependabot, the token ' +
+  'is read-only whatever the workflow asks for. The check result is not affected.';
+
+/**
+ * @typedef {{ id: number, body?: string | null, user?: { login?: string, type?: string } | null }} IssueComment
+ */
+
+/**
+ * How to tell the comments this token wrote. A personal access token can name
+ * its user. GITHUB_TOKEN and GitHub App tokens can't (the call returns 403),
+ * and they always comment as a bot, so any bot author counts.
+ * @param {any} octokit
+ * @returns {Promise<(comment: IssueComment) => boolean>}
+ */
+async function ownedBy(octokit) {
+  try {
+    const { data } = await octokit.rest.users.getAuthenticated();
+    if (data?.login) return (comment) => comment.user?.login === data.login;
+  } catch {
+    // Expected for GITHUB_TOKEN and App installation tokens.
+  }
+  return (comment) => comment.user?.type === 'Bot';
+}
+
+/** @param {unknown} error */
+function statusOf(error) {
+  return typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined;
+}
+
+/**
+ * Makes the pull request show `body` in one comment, or no comment when `body`
+ * is null. Only comments that carry the marker and that the token wrote are
+ * touched. Of several, the newest is kept and the rest are deleted.
+ * @param {{
+ *   octokit: any,
+ *   core: { info: (m: string) => void, notice: Function, warning: Function },
+ *   repo: { owner: string, repo: string },
+ *   issueNumber: number,
+ *   body: string | null,
+ * }} options
+ */
+async function syncComment({ octokit, core, repo, issueNumber, body }) {
+  try {
+    const owned = await ownedBy(octokit);
+    /** @type {IssueComment[]} */
+    const comments = await octokit.paginate(octokit.rest.issues.listComments, {
+      ...repo,
+      issue_number: issueNumber,
+      per_page: 100,
+    });
+    const ours = comments
+      .filter((comment) => hasMarker(comment.body) && owned(comment))
+      .sort((a, b) => a.id - b.id);
+    const keep = body === null ? undefined : ours.at(-1);
+
+    for (const comment of ours) {
+      if (comment === keep) continue;
+      try {
+        await octokit.rest.issues.deleteComment({ ...repo, comment_id: comment.id });
+      } catch (error) {
+        // Another run deleted it first.
+        if (statusOf(error) !== 404) throw error;
+      }
+      core.info(`Deleted the pull request comment ${comment.id}.`);
+    }
+
+    if (body === null) return;
+    if (!keep) {
+      const { data } = await octokit.rest.issues.createComment({ ...repo, issue_number: issueNumber, body });
+      core.info(`Posted the pull request comment ${data?.id}.`);
+    } else if (sameContent(keep.body ?? '', body)) {
+      core.info(`The pull request comment ${keep.id} is up to date.`);
+    } else {
+      await octokit.rest.issues.updateComment({ ...repo, comment_id: keep.id, body });
+      core.info(`Updated the pull request comment ${keep.id}.`);
+    }
+  } catch (error) {
+    const status = statusOf(error);
+    if (status === 403 || status === 404) {
+      core.notice(PERMISSION_NOTICE, { title: TITLE });
+    } else {
+      const message = error instanceof Error ? error.message : String(error);
+      core.warning(`Could not update the pull request comment: ${message}`, { title: TITLE });
+    }
+  }
+}
+
 ;// CONCATENATED MODULE: ./src/template.js
 // Finds the pull request templates of a repository at a commit, through the
 // GitHub API, with no checkout.
@@ -38082,7 +38319,11 @@ async function findTemplates(octokit, at) {
 
 ;// CONCATENATED MODULE: ./src/main.js
 // Runs the check: reads the description and the templates, compares them, and
-// reports the result as annotations, a job summary, and the step outcome.
+// reports the result as annotations, a job summary, an optional pull request
+// comment, and the step outcome.
+
+
+
 
 
 
@@ -38100,15 +38341,15 @@ const UNFILLED_LABELS = {
   unchanged: "✏️ Not filled in: the template's text",
 };
 
-const UNFILLED_REASONS = {
-  empty: 'it is empty',
-  unchanged: "it still has the template's text",
-};
-
-/** @param {string} text */
-function shorten(text, max = 200) {
-  const oneLine = text.replace(/\s+/g, ' ').trim();
-  return oneLine.length > max ? `${oneLine.slice(0, max - 1)}…` : oneLine;
+/**
+ * @param {typeof actionsCore} core
+ * @param {string} name
+ * @param {'true' | 'false'} fallback
+ * @returns {boolean | null} null when the input is neither true nor false
+ */
+function getBoolean(core, name, fallback) {
+  const value = core.getInput(name).trim().toLowerCase() || fallback;
+  return value === 'true' ? true : value === 'false' ? false : null;
 }
 
 /**
@@ -38172,14 +38413,24 @@ async function run({ core = core_namespaceObject, github = github_namespaceObjec
     // The description comes from the event payload, never through a shell.
     const body = typeof pullRequest.body === 'string' ? pullRequest.body : '';
     const templatePath = core.getInput('template-path').trim();
-    const requireContentInput = core.getInput('require-section-content').trim().toLowerCase() || 'true';
-    if (requireContentInput !== 'true' && requireContentInput !== 'false') {
+    const requireContent = getBoolean(core, 'require-section-content', 'true');
+    if (requireContent === null) {
       core.setFailed('Set the require-section-content input to true or false.');
       return;
     }
-    const requireContent = requireContentInput === 'true';
+    const comment = getBoolean(core, 'comment', 'false');
+    if (comment === null) {
+      core.setFailed('Set the comment input to true or false.');
+      return;
+    }
     const octokit = github.getOctokit(core.getInput('token', { required: true }));
-    const at = { ...github.context.repo, ref: pullRequest.base.sha };
+    const repo = github.context.repo;
+    const at = { ...repo, ref: pullRequest.base.sha };
+    /** @param {string | null} commentBody the comment to show, or null for none */
+    const updateComment = async (commentBody) => {
+      if (!comment) return;
+      await syncComment({ octokit, core, repo, issueNumber: pullRequest.number, body: commentBody });
+    };
 
     const templates = templatePath
       ? await readTemplatePath(octokit, at, templatePath)
@@ -38193,6 +38444,7 @@ async function run({ core = core_namespaceObject, github = github_namespaceObjec
           'This repository has no pull request template in the base commit, so there is nothing to check.',
           { title: 'Pull request template' },
         );
+        await updateComment(null);
       }
       return;
     }
@@ -38202,52 +38454,23 @@ async function run({ core = core_namespaceObject, github = github_namespaceObjec
       compareWithAny(templates, body, { requireContent })
     );
     const { template, comparison } = result;
+    const problems = describeProblems(template, comparison);
+    const headline = describeResult(templates.length, template, comparison);
 
-    for (const comment of comparison.leftoverComments) {
-      core.warning(`Replace or remove this comment from ${template.path}: ${shorten(comment)}`, {
-        title: 'Template comment left in the description',
-      });
-    }
+    for (const { title, message } of problems.warnings) core.warning(message, { title });
 
     if (comparison.ok) {
-      const headline = `The description follows ${template.path}.`;
       core.info(headline);
       await writeSummary(core, template, comparison, headline);
+      await updateComment(null);
       return;
     }
 
-    const order = comparison.headings.map(({ heading }) => formatHeading(heading)).join(', ');
-    for (const heading of comparison.missing) {
-      core.error(`Add the "${formatHeading(heading)}" heading from ${template.path}.`, {
-        title: 'Missing heading',
-      });
-    }
-    for (const heading of comparison.outOfOrder) {
-      core.error(
-        `Move the "${formatHeading(heading)}" heading. The template headings go in this order: ${order}.`,
-        { title: 'Heading out of order' },
-      );
-    }
-
-    for (const { heading, reason } of comparison.unfilled) {
-      core.error(`Fill in the "${formatHeading(heading)}" section: ${UNFILLED_REASONS[reason]}.`, {
-        title: 'Section not filled in',
-      });
-    }
-
-    const counts = [
-      comparison.missing.length && `${comparison.missing.length} missing`,
-      comparison.outOfOrder.length && `${comparison.outOfOrder.length} out of order`,
-      comparison.unfilled.length && `${comparison.unfilled.length} not filled in`,
-    ]
-      .filter(Boolean)
-      .join(', ');
-    const closest =
-      templates.length > 1
-        ? `The description matches none of the ${templates.length} templates. The closest is ${template.path}`
-        : `The description does not follow ${template.path}`;
-    const headline = `${closest}: ${counts}. Edit the description to fix it.`;
+    for (const { title, message } of problems.errors) core.error(message, { title });
     await writeSummary(core, template, comparison, headline);
+    const { serverUrl, runId } = github.context;
+    const runUrl = `${serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${runId}`;
+    await updateComment(buildComment({ headline, problems, runUrl }));
     core.setFailed(headline);
   } catch (error) {
     core.setFailed(error instanceof Error ? error.message : String(error));
