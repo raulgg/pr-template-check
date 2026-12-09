@@ -1,0 +1,17 @@
+# Runs this action from the pull request's own code against this repository's template.
+name: Pull Request Template
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  follows-template:
+    name: Follows the template
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./
