@@ -19,13 +19,18 @@ function lines(markdown) {
 }
 
 /**
- * Walks the document once. Lines inside code fences come back as `null`.
- * HTML comments are cut out of the other lines and returned separately.
+ * Walks the document once, one entry per line in `text` and `content`.
+ * - `text`: what headings are read from. Lines inside code fences are `null`;
+ *   HTML comments and HTML block lines are cut out.
+ * - `content`: what a section holds. Fenced lines are kept as written; HTML
+ *   comments are cut out.
+ * - `comments`: the HTML comments outside code fences.
  * @param {string} markdown
- * @returns {{ text: (string | null)[], comments: string[] }}
+ * @returns {{ text: (string | null)[], content: string[], comments: string[] }}
  */
 function scan(markdown) {
   const text = [];
+  const content = [];
   const comments = [];
   let fence = null;
   let comment = null;
@@ -35,6 +40,9 @@ function scan(markdown) {
       const close = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
       if (close && close[1][0] === fence[0] && close[1].length >= fence.length) {
         fence = null;
+        content.push('');
+      } else {
+        content.push(line);
       }
       text.push(null);
       continue;
@@ -51,6 +59,7 @@ function scan(markdown) {
       if (end === -1) {
         comment += `\n${rest}`;
         text.push('');
+        content.push('');
         continue;
       }
       comments.push(`${comment}\n${rest.slice(0, end + 3)}`);
@@ -61,6 +70,8 @@ function scan(markdown) {
       if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
         fence = open[1];
         text.push(null);
+        // The info string (```js) is not content; the fenced lines are.
+        content.push('');
         continue;
       }
     }
@@ -82,9 +93,10 @@ function scan(markdown) {
     }
 
     text.push(htmlBlock ? '' : kept);
+    content.push(kept);
   }
 
-  return { text, comments };
+  return { text, content, comments };
 }
 
 /**
@@ -107,18 +119,22 @@ export function normalizeHeadingText(text) {
 }
 
 /**
- * @typedef {{ level: number, text: string, key: string }} Heading
+ * @typedef {{ level: number, text: string, key: string, start: number, end: number }} Heading
  * `text` is the heading as written; `key` is the level and the normalized text.
+ * `start` and `end` are the first and last line indexes of the heading: they
+ * differ for a setext heading, whose text sits above its underline.
  */
 
 /**
  * @param {number} level
  * @param {string} text
+ * @param {number} start
+ * @param {number} end
  * @returns {Heading}
  */
-function heading(level, text) {
+function heading(level, text, start, end = start) {
   const clean = text.trim().replace(/\s+/g, ' ');
-  return { level, text: clean, key: `${level} ${normalizeHeadingText(clean)}` };
+  return { level, text: clean, key: `${level} ${normalizeHeadingText(clean)}`, start, end };
 }
 
 /**
@@ -128,11 +144,18 @@ function heading(level, text) {
  * @returns {Heading[]}
  */
 export function extractHeadings(markdown) {
-  const { text } = scan(markdown);
+  return headingsIn(scan(markdown).text);
+}
+
+/**
+ * @param {(string | null)[]} text
+ * @returns {Heading[]}
+ */
+function headingsIn(text) {
   const headings = [];
   let paragraph = [];
 
-  for (const line of text) {
+  for (const [index, line] of text.entries()) {
     if (line === null || line.trim() === '') {
       paragraph = [];
       continue;
@@ -141,14 +164,15 @@ export function extractHeadings(markdown) {
     const atx = line.match(ATX_HEADING);
     if (atx) {
       const title = (atx[2] ?? '').replace(/(?:^|[ \t]+)#+$/, '');
-      if (title.trim()) headings.push(heading(atx[1].length, title));
+      if (title.trim()) headings.push(heading(atx[1].length, title, index));
       paragraph = [];
       continue;
     }
 
     const underline = line.match(SETEXT_UNDERLINE);
     if (underline && paragraph.length > 0) {
-      headings.push(heading(underline[1][0] === '=' ? 1 : 2, paragraph.join(' ')));
+      const level = underline[1][0] === '=' ? 1 : 2;
+      headings.push(heading(level, paragraph.join(' '), index - paragraph.length, index));
       paragraph = [];
       continue;
     }
@@ -161,6 +185,48 @@ export function extractHeadings(markdown) {
   }
 
   return headings;
+}
+
+/**
+ * Text squashed for comparison: whitespace collapsed and trimmed.
+ * @param {string} text
+ */
+function squash(text) {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * @typedef {{
+ *   heading: Heading,
+ *   text: string,
+ *   isContainer: boolean,
+ * }} Section
+ * `text` is everything under the heading, up to the next heading of the same or
+ * a higher level, with comments removed and whitespace squashed. Sub-headings
+ * and their text are part of it. `isContainer` is true when the heading holds
+ * nothing of its own and is followed straight away by a deeper heading.
+ */
+
+/**
+ * The sections of a document, one per heading, in order.
+ * @param {string} markdown
+ * @returns {Section[]}
+ */
+export function extractSections(markdown) {
+  const { text, content } = scan(markdown);
+  const headings = headingsIn(text);
+  const between = (from, to) => squash(content.slice(from, to).join('\n'));
+
+  return headings.map((heading, index) => {
+    const next = headings[index + 1];
+    const closing = headings.slice(index + 1).find((later) => later.level <= heading.level);
+    const ownText = between(heading.end + 1, next ? next.start : content.length);
+    return {
+      heading,
+      text: between(heading.end + 1, closing ? closing.start : content.length),
+      isContainer: ownText === '' && next !== undefined && next.level > heading.level,
+    };
+  });
 }
 
 /**
@@ -180,7 +246,6 @@ export function extractComments(markdown) {
  * @param {string} comment
  */
 export function containsComment(markdown, comment) {
-  const squash = (value) => value.replace(/\s+/g, ' ').trim();
   const wanted = squash(comment);
   return scan(markdown).comments.some((found) => squash(found) === wanted);
 }

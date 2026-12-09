@@ -37569,13 +37569,18 @@ function lines(markdown) {
 }
 
 /**
- * Walks the document once. Lines inside code fences come back as `null`.
- * HTML comments are cut out of the other lines and returned separately.
+ * Walks the document once, one entry per line in `text` and `content`.
+ * - `text`: what headings are read from. Lines inside code fences are `null`;
+ *   HTML comments and HTML block lines are cut out.
+ * - `content`: what a section holds. Fenced lines are kept as written; HTML
+ *   comments are cut out.
+ * - `comments`: the HTML comments outside code fences.
  * @param {string} markdown
- * @returns {{ text: (string | null)[], comments: string[] }}
+ * @returns {{ text: (string | null)[], content: string[], comments: string[] }}
  */
 function scan(markdown) {
   const text = [];
+  const content = [];
   const comments = [];
   let fence = null;
   let comment = null;
@@ -37585,6 +37590,9 @@ function scan(markdown) {
       const close = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
       if (close && close[1][0] === fence[0] && close[1].length >= fence.length) {
         fence = null;
+        content.push('');
+      } else {
+        content.push(line);
       }
       text.push(null);
       continue;
@@ -37601,6 +37609,7 @@ function scan(markdown) {
       if (end === -1) {
         comment += `\n${rest}`;
         text.push('');
+        content.push('');
         continue;
       }
       comments.push(`${comment}\n${rest.slice(0, end + 3)}`);
@@ -37611,6 +37620,8 @@ function scan(markdown) {
       if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
         fence = open[1];
         text.push(null);
+        // The info string (```js) is not content; the fenced lines are.
+        content.push('');
         continue;
       }
     }
@@ -37632,9 +37643,10 @@ function scan(markdown) {
     }
 
     text.push(htmlBlock ? '' : kept);
+    content.push(kept);
   }
 
-  return { text, comments };
+  return { text, content, comments };
 }
 
 /**
@@ -37657,18 +37669,22 @@ function normalizeHeadingText(text) {
 }
 
 /**
- * @typedef {{ level: number, text: string, key: string }} Heading
+ * @typedef {{ level: number, text: string, key: string, start: number, end: number }} Heading
  * `text` is the heading as written; `key` is the level and the normalized text.
+ * `start` and `end` are the first and last line indexes of the heading: they
+ * differ for a setext heading, whose text sits above its underline.
  */
 
 /**
  * @param {number} level
  * @param {string} text
+ * @param {number} start
+ * @param {number} end
  * @returns {Heading}
  */
-function heading(level, text) {
+function heading(level, text, start, end = start) {
   const clean = text.trim().replace(/\s+/g, ' ');
-  return { level, text: clean, key: `${level} ${normalizeHeadingText(clean)}` };
+  return { level, text: clean, key: `${level} ${normalizeHeadingText(clean)}`, start, end };
 }
 
 /**
@@ -37678,11 +37694,18 @@ function heading(level, text) {
  * @returns {Heading[]}
  */
 function extractHeadings(markdown) {
-  const { text } = scan(markdown);
+  return headingsIn(scan(markdown).text);
+}
+
+/**
+ * @param {(string | null)[]} text
+ * @returns {Heading[]}
+ */
+function headingsIn(text) {
   const headings = [];
   let paragraph = [];
 
-  for (const line of text) {
+  for (const [index, line] of text.entries()) {
     if (line === null || line.trim() === '') {
       paragraph = [];
       continue;
@@ -37691,14 +37714,15 @@ function extractHeadings(markdown) {
     const atx = line.match(ATX_HEADING);
     if (atx) {
       const title = (atx[2] ?? '').replace(/(?:^|[ \t]+)#+$/, '');
-      if (title.trim()) headings.push(heading(atx[1].length, title));
+      if (title.trim()) headings.push(heading(atx[1].length, title, index));
       paragraph = [];
       continue;
     }
 
     const underline = line.match(SETEXT_UNDERLINE);
     if (underline && paragraph.length > 0) {
-      headings.push(heading(underline[1][0] === '=' ? 1 : 2, paragraph.join(' ')));
+      const level = underline[1][0] === '=' ? 1 : 2;
+      headings.push(heading(level, paragraph.join(' '), index - paragraph.length, index));
       paragraph = [];
       continue;
     }
@@ -37711,6 +37735,48 @@ function extractHeadings(markdown) {
   }
 
   return headings;
+}
+
+/**
+ * Text squashed for comparison: whitespace collapsed and trimmed.
+ * @param {string} text
+ */
+function squash(text) {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * @typedef {{
+ *   heading: Heading,
+ *   text: string,
+ *   isContainer: boolean,
+ * }} Section
+ * `text` is everything under the heading, up to the next heading of the same or
+ * a higher level, with comments removed and whitespace squashed. Sub-headings
+ * and their text are part of it. `isContainer` is true when the heading holds
+ * nothing of its own and is followed straight away by a deeper heading.
+ */
+
+/**
+ * The sections of a document, one per heading, in order.
+ * @param {string} markdown
+ * @returns {Section[]}
+ */
+function extractSections(markdown) {
+  const { text, content } = scan(markdown);
+  const headings = headingsIn(text);
+  const between = (from, to) => squash(content.slice(from, to).join('\n'));
+
+  return headings.map((heading, index) => {
+    const next = headings[index + 1];
+    const closing = headings.slice(index + 1).find((later) => later.level <= heading.level);
+    const ownText = between(heading.end + 1, next ? next.start : content.length);
+    return {
+      heading,
+      text: between(heading.end + 1, closing ? closing.start : content.length),
+      isContainer: ownText === '' && next !== undefined && next.level > heading.level,
+    };
+  });
 }
 
 /**
@@ -37730,7 +37796,6 @@ function extractComments(markdown) {
  * @param {string} comment
  */
 function containsComment(markdown, comment) {
-  const squash = (value) => value.replace(/\s+/g, ' ').trim();
   const wanted = squash(comment);
   return scan(markdown).comments.some((found) => squash(found) === wanted);
 }
@@ -37743,13 +37808,17 @@ function containsComment(markdown, comment) {
 /**
  * @typedef {import('./markdown.js').Heading} Heading
  * @typedef {'found' | 'missing' | 'out-of-order'} HeadingStatus
+ * @typedef {'empty' | 'unchanged'} UnfilledReason
+ * @typedef {{ heading: Heading, status: HeadingStatus, unfilled: UnfilledReason | null }} HeadingResult
  * @typedef {{
  *   ok: boolean,
- *   headings: { heading: Heading, status: HeadingStatus }[],
+ *   headings: HeadingResult[],
  *   missing: Heading[],
  *   outOfOrder: Heading[],
+ *   unfilled: { heading: Heading, reason: UnfilledReason }[],
  *   leftoverComments: string[],
  * }} Comparison
+ * @typedef {{ requireContent?: boolean }} CompareOptions
  */
 
 /**
@@ -37757,7 +37826,7 @@ function containsComment(markdown, comment) {
  * in the same order (a longest common subsequence by key).
  * @param {Heading[]} template
  * @param {Heading[]} body
- * @returns {{ inOrder: Set<number>, usedInBody: Set<number> }}
+ * @returns {Map<number, number>} template index → body index
  */
 function longestInOrder(template, body) {
   const rows = template.length + 1;
@@ -37773,14 +37842,12 @@ function longestInOrder(template, body) {
     }
   }
 
-  const inOrder = new Set();
-  const usedInBody = new Set();
+  const inOrder = new Map();
   let t = 0;
   let b = 0;
   while (t < template.length && b < body.length) {
     if (template[t].key === body[b].key) {
-      inOrder.add(t);
-      usedInBody.add(b);
+      inOrder.set(t, b);
       t++;
       b++;
     } else if (lengths[t + 1][b] > lengths[t][b + 1]) {
@@ -37790,53 +37857,72 @@ function longestInOrder(template, body) {
       b++;
     }
   }
-  return { inOrder, usedInBody };
+  return inOrder;
 }
 
 /**
  * Checks the description against one template.
  *
  * It passes when every template heading appears in the description, with the
- * same level and text, in the same order. Extra headings are allowed anywhere.
- * Template comments left in the description are reported but do not fail it.
+ * same level and text, in the same order, and, with `requireContent`, when each
+ * of those sections is filled in: not empty, and not the template's own text.
+ * Extra headings are allowed anywhere. Template comments left in the
+ * description are reported but do not fail it.
  *
  * @param {string} template
  * @param {string} body
+ * @param {CompareOptions} [options]
  * @returns {Comparison}
  */
-function compare(template, body) {
+function compare(template, body, { requireContent = true } = {}) {
   const templateText = stripFrontMatter(template);
-  const wanted = extractHeadings(templateText);
-  const found = extractHeadings(body);
-  const { inOrder, usedInBody } = longestInOrder(wanted, found);
+  const wantedSections = extractSections(templateText);
+  const foundSections = extractSections(body);
+  const wanted = wantedSections.map((section) => section.heading);
+  const found = foundSections.map((section) => section.heading);
+  const inOrder = longestInOrder(wanted, found);
 
-  // Headings the body has but that are not part of the in-order run.
+  // Body headings that are not part of the in-order run, by key, in order.
+  const used = new Set(inOrder.values());
   const spare = new Map();
   found.forEach((heading, index) => {
-    if (!usedInBody.has(index)) spare.set(heading.key, (spare.get(heading.key) ?? 0) + 1);
+    if (used.has(index)) return;
+    spare.set(heading.key, [...(spare.get(heading.key) ?? []), index]);
   });
 
+  /** @type {HeadingResult[]} */
   const headings = wanted.map((heading, index) => {
-    if (inOrder.has(index)) return { heading, status: /** @type {HeadingStatus} */ ('found') };
-    const left = spare.get(heading.key) ?? 0;
-    if (left > 0) {
-      spare.set(heading.key, left - 1);
-      return { heading, status: /** @type {HeadingStatus} */ ('out-of-order') };
+    /** @type {HeadingStatus} */
+    let status = 'found';
+    let bodyIndex = inOrder.get(index);
+    if (bodyIndex === undefined) {
+      bodyIndex = spare.get(heading.key)?.shift();
+      status = bodyIndex === undefined ? 'missing' : 'out-of-order';
     }
-    return { heading, status: /** @type {HeadingStatus} */ ('missing') };
+
+    /** @type {UnfilledReason | null} */
+    let unfilled = null;
+    if (requireContent && bodyIndex !== undefined && !wantedSections[index].isContainer) {
+      const text = foundSections[bodyIndex].text;
+      if (text === '') unfilled = 'empty';
+      else if (text === wantedSections[index].text) unfilled = 'unchanged';
+    }
+    return { heading, status, unfilled };
   });
 
   const missing = headings.filter((h) => h.status === 'missing').map((h) => h.heading);
   const outOfOrder = headings.filter((h) => h.status === 'out-of-order').map((h) => h.heading);
+  const unfilled = headings.flatMap((h) => (h.unfilled ? [{ heading: h.heading, reason: h.unfilled }] : []));
   const leftoverComments = extractComments(templateText).filter((comment) =>
     containsComment(body, comment),
   );
 
   return {
-    ok: missing.length === 0 && outOfOrder.length === 0,
+    ok: missing.length === 0 && outOfOrder.length === 0 && unfilled.length === 0,
     headings,
     missing,
     outOfOrder,
+    unfilled,
     leftoverComments,
   };
 }
@@ -37848,14 +37934,16 @@ function compare(template, body) {
  * @template {{ path: string, content: string }} T
  * @param {T[]} templates
  * @param {string} body
+ * @param {CompareOptions} [options]
  * @returns {{ template: T, comparison: Comparison } | null}
  */
-function compareWithAny(templates, body) {
+function compareWithAny(templates, body, options) {
   let best = null;
   for (const template of templates) {
-    const comparison = compare(template.content, body);
+    const comparison = compare(template.content, body, options);
     if (comparison.ok) return { template, comparison };
-    const problems = comparison.missing.length + comparison.outOfOrder.length;
+    const problems =
+      comparison.missing.length + comparison.outOfOrder.length + comparison.unfilled.length;
     if (!best || problems < best.problems) best = { template, comparison, problems };
   }
   return best && { template: best.template, comparison: best.comparison };
@@ -38007,6 +38095,16 @@ const STATUS_LABELS = {
   'out-of-order': '↕️ Out of order',
 };
 
+const UNFILLED_LABELS = {
+  empty: '✏️ Not filled in: empty',
+  unchanged: "✏️ Not filled in: the template's text",
+};
+
+const UNFILLED_REASONS = {
+  empty: 'it is empty',
+  unchanged: "it still has the template's text",
+};
+
 /** @param {string} text */
 function shorten(text, max = 200) {
   const oneLine = text.replace(/\s+/g, ' ').trim();
@@ -38031,9 +38129,11 @@ async function writeSummary(core, template, comparison, headline) {
           { data: 'Template heading', header: true },
           { data: 'In the description', header: true },
         ],
-        ...comparison.headings.map(({ heading, status }) => [
+        ...comparison.headings.map(({ heading, status, unfilled }) => [
           `<code>${escapeHtml(formatHeading(heading))}</code>`,
-          STATUS_LABELS[status],
+          status === 'found' && unfilled
+            ? UNFILLED_LABELS[unfilled]
+            : [STATUS_LABELS[status], unfilled && UNFILLED_LABELS[unfilled]].filter(Boolean).join('<br>'),
         ]),
       ]);
     } else {
@@ -38072,6 +38172,12 @@ async function run({ core = core_namespaceObject, github = github_namespaceObjec
     // The description comes from the event payload, never through a shell.
     const body = typeof pullRequest.body === 'string' ? pullRequest.body : '';
     const templatePath = core.getInput('template-path').trim();
+    const requireContentInput = core.getInput('require-section-content').trim().toLowerCase() || 'true';
+    if (requireContentInput !== 'true' && requireContentInput !== 'false') {
+      core.setFailed('Set the require-section-content input to true or false.');
+      return;
+    }
+    const requireContent = requireContentInput === 'true';
     const octokit = github.getOctokit(core.getInput('token', { required: true }));
     const at = { ...github.context.repo, ref: pullRequest.base.sha };
 
@@ -38093,7 +38199,7 @@ async function run({ core = core_namespaceObject, github = github_namespaceObjec
 
     core.info(`Templates: ${templates.map((template) => template.path).join(', ')}`);
     const result = /** @type {NonNullable<ReturnType<typeof compareWithAny>>} */ (
-      compareWithAny(templates, body)
+      compareWithAny(templates, body, { requireContent })
     );
     const { template, comparison } = result;
 
@@ -38123,9 +38229,16 @@ async function run({ core = core_namespaceObject, github = github_namespaceObjec
       );
     }
 
+    for (const { heading, reason } of comparison.unfilled) {
+      core.error(`Fill in the "${formatHeading(heading)}" section: ${UNFILLED_REASONS[reason]}.`, {
+        title: 'Section not filled in',
+      });
+    }
+
     const counts = [
       comparison.missing.length && `${comparison.missing.length} missing`,
       comparison.outOfOrder.length && `${comparison.outOfOrder.length} out of order`,
+      comparison.unfilled.length && `${comparison.unfilled.length} not filled in`,
     ]
       .filter(Boolean)
       .join(', ');

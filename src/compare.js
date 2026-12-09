@@ -1,17 +1,21 @@
 // Compares a pull request description with a pull request template.
 
-import { containsComment, extractComments, extractHeadings, stripFrontMatter } from './markdown.js';
+import { containsComment, extractComments, extractSections, stripFrontMatter } from './markdown.js';
 
 /**
  * @typedef {import('./markdown.js').Heading} Heading
  * @typedef {'found' | 'missing' | 'out-of-order'} HeadingStatus
+ * @typedef {'empty' | 'unchanged'} UnfilledReason
+ * @typedef {{ heading: Heading, status: HeadingStatus, unfilled: UnfilledReason | null }} HeadingResult
  * @typedef {{
  *   ok: boolean,
- *   headings: { heading: Heading, status: HeadingStatus }[],
+ *   headings: HeadingResult[],
  *   missing: Heading[],
  *   outOfOrder: Heading[],
+ *   unfilled: { heading: Heading, reason: UnfilledReason }[],
  *   leftoverComments: string[],
  * }} Comparison
+ * @typedef {{ requireContent?: boolean }} CompareOptions
  */
 
 /**
@@ -19,7 +23,7 @@ import { containsComment, extractComments, extractHeadings, stripFrontMatter } f
  * in the same order (a longest common subsequence by key).
  * @param {Heading[]} template
  * @param {Heading[]} body
- * @returns {{ inOrder: Set<number>, usedInBody: Set<number> }}
+ * @returns {Map<number, number>} template index → body index
  */
 function longestInOrder(template, body) {
   const rows = template.length + 1;
@@ -35,14 +39,12 @@ function longestInOrder(template, body) {
     }
   }
 
-  const inOrder = new Set();
-  const usedInBody = new Set();
+  const inOrder = new Map();
   let t = 0;
   let b = 0;
   while (t < template.length && b < body.length) {
     if (template[t].key === body[b].key) {
-      inOrder.add(t);
-      usedInBody.add(b);
+      inOrder.set(t, b);
       t++;
       b++;
     } else if (lengths[t + 1][b] > lengths[t][b + 1]) {
@@ -52,53 +54,72 @@ function longestInOrder(template, body) {
       b++;
     }
   }
-  return { inOrder, usedInBody };
+  return inOrder;
 }
 
 /**
  * Checks the description against one template.
  *
  * It passes when every template heading appears in the description, with the
- * same level and text, in the same order. Extra headings are allowed anywhere.
- * Template comments left in the description are reported but do not fail it.
+ * same level and text, in the same order, and, with `requireContent`, when each
+ * of those sections is filled in: not empty, and not the template's own text.
+ * Extra headings are allowed anywhere. Template comments left in the
+ * description are reported but do not fail it.
  *
  * @param {string} template
  * @param {string} body
+ * @param {CompareOptions} [options]
  * @returns {Comparison}
  */
-export function compare(template, body) {
+export function compare(template, body, { requireContent = true } = {}) {
   const templateText = stripFrontMatter(template);
-  const wanted = extractHeadings(templateText);
-  const found = extractHeadings(body);
-  const { inOrder, usedInBody } = longestInOrder(wanted, found);
+  const wantedSections = extractSections(templateText);
+  const foundSections = extractSections(body);
+  const wanted = wantedSections.map((section) => section.heading);
+  const found = foundSections.map((section) => section.heading);
+  const inOrder = longestInOrder(wanted, found);
 
-  // Headings the body has but that are not part of the in-order run.
+  // Body headings that are not part of the in-order run, by key, in order.
+  const used = new Set(inOrder.values());
   const spare = new Map();
   found.forEach((heading, index) => {
-    if (!usedInBody.has(index)) spare.set(heading.key, (spare.get(heading.key) ?? 0) + 1);
+    if (used.has(index)) return;
+    spare.set(heading.key, [...(spare.get(heading.key) ?? []), index]);
   });
 
+  /** @type {HeadingResult[]} */
   const headings = wanted.map((heading, index) => {
-    if (inOrder.has(index)) return { heading, status: /** @type {HeadingStatus} */ ('found') };
-    const left = spare.get(heading.key) ?? 0;
-    if (left > 0) {
-      spare.set(heading.key, left - 1);
-      return { heading, status: /** @type {HeadingStatus} */ ('out-of-order') };
+    /** @type {HeadingStatus} */
+    let status = 'found';
+    let bodyIndex = inOrder.get(index);
+    if (bodyIndex === undefined) {
+      bodyIndex = spare.get(heading.key)?.shift();
+      status = bodyIndex === undefined ? 'missing' : 'out-of-order';
     }
-    return { heading, status: /** @type {HeadingStatus} */ ('missing') };
+
+    /** @type {UnfilledReason | null} */
+    let unfilled = null;
+    if (requireContent && bodyIndex !== undefined && !wantedSections[index].isContainer) {
+      const text = foundSections[bodyIndex].text;
+      if (text === '') unfilled = 'empty';
+      else if (text === wantedSections[index].text) unfilled = 'unchanged';
+    }
+    return { heading, status, unfilled };
   });
 
   const missing = headings.filter((h) => h.status === 'missing').map((h) => h.heading);
   const outOfOrder = headings.filter((h) => h.status === 'out-of-order').map((h) => h.heading);
+  const unfilled = headings.flatMap((h) => (h.unfilled ? [{ heading: h.heading, reason: h.unfilled }] : []));
   const leftoverComments = extractComments(templateText).filter((comment) =>
     containsComment(body, comment),
   );
 
   return {
-    ok: missing.length === 0 && outOfOrder.length === 0,
+    ok: missing.length === 0 && outOfOrder.length === 0 && unfilled.length === 0,
     headings,
     missing,
     outOfOrder,
+    unfilled,
     leftoverComments,
   };
 }
@@ -110,14 +131,16 @@ export function compare(template, body) {
  * @template {{ path: string, content: string }} T
  * @param {T[]} templates
  * @param {string} body
+ * @param {CompareOptions} [options]
  * @returns {{ template: T, comparison: Comparison } | null}
  */
-export function compareWithAny(templates, body) {
+export function compareWithAny(templates, body, options) {
   let best = null;
   for (const template of templates) {
-    const comparison = compare(template.content, body);
+    const comparison = compare(template.content, body, options);
     if (comparison.ok) return { template, comparison };
-    const problems = comparison.missing.length + comparison.outOfOrder.length;
+    const problems =
+      comparison.missing.length + comparison.outOfOrder.length + comparison.unfilled.length;
     if (!best || problems < best.problems) best = { template, comparison, problems };
   }
   return best && { template: best.template, comparison: best.comparison };

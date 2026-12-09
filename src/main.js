@@ -12,6 +12,16 @@ const STATUS_LABELS = {
   'out-of-order': '↕️ Out of order',
 };
 
+const UNFILLED_LABELS = {
+  empty: '✏️ Not filled in: empty',
+  unchanged: "✏️ Not filled in: the template's text",
+};
+
+const UNFILLED_REASONS = {
+  empty: 'it is empty',
+  unchanged: "it still has the template's text",
+};
+
 /** @param {string} text */
 function shorten(text, max = 200) {
   const oneLine = text.replace(/\s+/g, ' ').trim();
@@ -36,9 +46,11 @@ async function writeSummary(core, template, comparison, headline) {
           { data: 'Template heading', header: true },
           { data: 'In the description', header: true },
         ],
-        ...comparison.headings.map(({ heading, status }) => [
+        ...comparison.headings.map(({ heading, status, unfilled }) => [
           `<code>${escapeHtml(formatHeading(heading))}</code>`,
-          STATUS_LABELS[status],
+          status === 'found' && unfilled
+            ? UNFILLED_LABELS[unfilled]
+            : [STATUS_LABELS[status], unfilled && UNFILLED_LABELS[unfilled]].filter(Boolean).join('<br>'),
         ]),
       ]);
     } else {
@@ -77,6 +89,12 @@ export async function run({ core = actionsCore, github = actionsGithub } = {}) {
     // The description comes from the event payload, never through a shell.
     const body = typeof pullRequest.body === 'string' ? pullRequest.body : '';
     const templatePath = core.getInput('template-path').trim();
+    const requireContentInput = core.getInput('require-section-content').trim().toLowerCase() || 'true';
+    if (requireContentInput !== 'true' && requireContentInput !== 'false') {
+      core.setFailed('Set the require-section-content input to true or false.');
+      return;
+    }
+    const requireContent = requireContentInput === 'true';
     const octokit = github.getOctokit(core.getInput('token', { required: true }));
     const at = { ...github.context.repo, ref: pullRequest.base.sha };
 
@@ -98,7 +116,7 @@ export async function run({ core = actionsCore, github = actionsGithub } = {}) {
 
     core.info(`Templates: ${templates.map((template) => template.path).join(', ')}`);
     const result = /** @type {NonNullable<ReturnType<typeof compareWithAny>>} */ (
-      compareWithAny(templates, body)
+      compareWithAny(templates, body, { requireContent })
     );
     const { template, comparison } = result;
 
@@ -128,9 +146,16 @@ export async function run({ core = actionsCore, github = actionsGithub } = {}) {
       );
     }
 
+    for (const { heading, reason } of comparison.unfilled) {
+      core.error(`Fill in the "${formatHeading(heading)}" section: ${UNFILLED_REASONS[reason]}.`, {
+        title: 'Section not filled in',
+      });
+    }
+
     const counts = [
       comparison.missing.length && `${comparison.missing.length} missing`,
       comparison.outOfOrder.length && `${comparison.outOfOrder.length} out of order`,
+      comparison.unfilled.length && `${comparison.unfilled.length} not filled in`,
     ]
       .filter(Boolean)
       .join(', ');
