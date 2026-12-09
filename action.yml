@@ -11,6 +11,12 @@ inputs:
       finds pull_request_template.md or PULL_REQUEST_TEMPLATE/ in .github/, the root, or docs/.
     required: false
     default: ''
+  require-section-content:
+    description: >-
+      Whether each template section must be filled in: not empty, and not left as the template's
+      text. Set it to false to check only the headings and their order.
+    required: false
+    default: 'true'
   token:
     description: Token that reads the template from the base commit. It needs contents read access.
     required: false

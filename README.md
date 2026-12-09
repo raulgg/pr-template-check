@@ -5,11 +5,14 @@ A GitHub Action that checks a pull request description follows the repository's 
 ## What it checks
 
 - **Headings, in order.** Every heading in the template must appear in the description, with the same level and text, in the same order. Text is compared case-insensitively, with whitespace trimmed. Authors can add their own headings anywhere.
+- **Sections filled in.** Each template section in the description must have something in it, and must differ from the template's own text. A section that holds only the template's comment counts as empty. Any edit counts as filled in, including ticking a checkbox or writing "N/A".
 - **Template comments.** Each HTML comment from the template that is still in the description gets a warning. Warnings don't fail the check.
+
+A section runs from its heading to the next heading of the same or a higher level, so text under sub-headings the author adds counts. Text in code fences counts. A template heading followed straight away by its own sub-headings, such as `## Testing` then `### Unit`, isn't checked itself: its sub-headings are. To check only the headings and their order, set `require-section-content: false`.
 
 Headings inside code fences and HTML comments don't count, in the template or the description. ATX (`## Title`) and setext (`Title` over `---`) headings both count. CRLF line endings are fine.
 
-When the check fails, it names each missing heading and each heading out of order, and writes a table to the job summary.
+When the check fails, it names each missing heading, each heading out of order, and each section not filled in, and writes a table to the job summary.
 
 ## Usage
 
@@ -53,6 +56,7 @@ With no template, the action logs a notice and passes.
 | Input | Default | Description |
 | --- | --- | --- |
 | `template-path` | | Path to the template, or to a folder of templates, in the repository. Overrides the search. The check fails when nothing is at this path. |
+| `require-section-content` | `true` | Whether each template section must be filled in. Set it to `false` to check only the headings and their order, for example when a template has sections meant to stay as written. |
 | `token` | `${{ github.token }}` | Token that reads the template. It needs `contents: read`. |
 
 ## Make the check required

@@ -50,7 +50,7 @@ describe('run', () => {
   });
 
   it('warns, without failing, about template comments left in the description', async () => {
-    await run({ core, github: fakeGithub(files, { body: '<!-- Fill in. -->\n## Summary\n## Why' }) });
+    await run({ core, github: fakeGithub(files, { body: '<!-- Fill in. -->\n## Summary\nx\n## Why\ny' }) });
     expect(core.log.failed).toBeNull();
     expect(core.log.warnings).toEqual([
       'Replace or remove this comment from .github/pull_request_template.md: <!-- Fill in. -->',
@@ -60,7 +60,7 @@ describe('run', () => {
   it('fails and names each missing and out-of-order heading', async () => {
     const github = fakeGithub(
       { '.github/pull_request_template.md': '## Summary\n## Why\n## Verification' },
-      { body: '## Verification\n## Summary' },
+      { body: '## Verification\nRan it.\n## Summary\nx' },
     );
     await run({ core, github });
     expect(core.log.errors).toEqual([
@@ -72,6 +72,34 @@ describe('run', () => {
     );
     expect(core.log.summary).toContain('❌ Missing');
     expect(core.log.summary).toContain('↕️ Out of order');
+  });
+
+  it('fails and names each section not filled in', async () => {
+    const github = fakeGithub(
+      { '.github/pull_request_template.md': '## Summary\n<!-- What. -->\n## Checks\n- [ ] Tests' },
+      { body: '## Summary\n<!-- What. -->\n## Checks\n- [ ] Tests' },
+    );
+    await run({ core, github });
+    expect(core.log.errors).toEqual([
+      'Fill in the "## Summary" section: it is empty.',
+      'Fill in the "## Checks" section: it still has the template\'s text.',
+    ]);
+    expect(core.log.failed).toBe(
+      'The description does not follow .github/pull_request_template.md: 2 not filled in. Edit the description to fix it.',
+    );
+    expect(core.log.summary).toContain('✏️ Not filled in: empty');
+  });
+
+  it('checks only headings when require-section-content is false', async () => {
+    core = fakeCore({ 'require-section-content': 'false' });
+    await run({ core, github: fakeGithub(files, { body: '## Summary\n## Why' }) });
+    expect(core.log.failed).toBeNull();
+  });
+
+  it('fails on a require-section-content value other than true or false', async () => {
+    core = fakeCore({ 'require-section-content': 'yes' });
+    await run({ core, github: fakeGithub(files, { body: '## Summary\nx\n## Why\ny' }) });
+    expect(core.log.failed).toBe('Set the require-section-content input to true or false.');
   });
 
   it('treats an empty description as having no headings', async () => {
@@ -94,14 +122,14 @@ describe('run', () => {
 
   it('uses the template-path input', async () => {
     core = fakeCore({ 'template-path': 'custom.md' });
-    await run({ core, github: fakeGithub({ ...files, 'custom.md': '## Custom' }, { body: '## Custom' }) });
+    await run({ core, github: fakeGithub({ ...files, 'custom.md': '## Custom' }, { body: '## Custom\nx' }) });
     expect(core.log.failed).toBeNull();
   });
 
   it('names the closest template when none of several match', async () => {
     const github = fakeGithub(
       { '.github/PULL_REQUEST_TEMPLATE/a.md': '## A\n## B', '.github/PULL_REQUEST_TEMPLATE/c.md': '## C' },
-      { body: '## A' },
+      { body: '## A\nx' },
     );
     await run({ core, github });
     expect(core.log.failed).toBe(
