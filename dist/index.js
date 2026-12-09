@@ -29502,7 +29502,7 @@ module.exports = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("util");
 /***/ ((__webpack_module__, __unused_webpack___webpack_exports__, __nccwpck_require__) => {
 
 __nccwpck_require__.a(__webpack_module__, async (__webpack_handle_async_dependencies__, __webpack_async_result__) => { try {
-/* harmony import */ var _main_js__WEBPACK_IMPORTED_MODULE_0__ = __nccwpck_require__(2493);
+/* harmony import */ var _main_js__WEBPACK_IMPORTED_MODULE_0__ = __nccwpck_require__(3362);
 
 
 await (0,_main_js__WEBPACK_IMPORTED_MODULE_0__/* .run */ .e)();
@@ -29512,7 +29512,7 @@ __webpack_async_result__();
 
 /***/ }),
 
-/***/ 2493:
+/***/ 3362:
 /***/ ((__unused_webpack___webpack_module__, __webpack_exports__, __nccwpck_require__) => {
 
 
@@ -38057,6 +38057,47 @@ function formatHeading(heading) {
   return `${'#'.repeat(heading.level)} ${heading.text}`;
 }
 
+;// CONCATENATED MODULE: ./src/description.js
+// Reads the pull request description to check.
+
+/**
+ * The description from the event payload, or, on a re-run, the current one.
+ *
+ * A re-run reuses the original event payload, so its description can be out of
+ * date. On a re-run (attempt 2 or later), this reads the pull request through
+ * the API instead. If that fails, for example because the token can't read
+ * pull requests in a private repository, it warns and uses the payload.
+ * The description never passes through a shell.
+ *
+ * @param {{
+ *   octokit: { rest: { pulls: { get: Function } } },
+ *   core: { info: Function, warning: Function },
+ *   repo: { owner: string, repo: string },
+ *   pullRequest: { number: number, body?: string | null },
+ *   runAttempt?: number,
+ * }} options
+ * @returns {Promise<string>}
+ */
+async function readDescription({ octokit, core, repo, pullRequest, runAttempt }) {
+  const fromEvent = typeof pullRequest.body === 'string' ? pullRequest.body : '';
+  if (!(Number(runAttempt) > 1)) return fromEvent;
+
+  try {
+    const { data } = await octokit.rest.pulls.get({ ...repo, pull_number: pullRequest.number });
+    core.info(`Re-run ${runAttempt}: checking the current description, read through the API.`);
+    return typeof data.body === 'string' ? data.body : '';
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    core.warning(
+      `This re-run checked the description from the original event, which may be out of date: ` +
+        `reading the current one failed (${reason}). Grant the pull-requests read permission ` +
+        `to check the current description on re-runs.`,
+      { title: 'Description from the original event' },
+    );
+    return fromEvent;
+  }
+}
+
 ;// CONCATENATED MODULE: ./src/messages.js
 // Words for the result of a check, shared by the annotations, the job summary
 // and the pull request comment.
@@ -38366,6 +38407,7 @@ async function findTemplates(octokit, at) {
 
 
 
+
 const STATUS_LABELS = {
   found: '✅ Found',
   missing: '❌ Missing',
@@ -38454,8 +38496,6 @@ async function run({ core = core_namespaceObject, github = github_namespaceObjec
       return;
     }
 
-    // The description comes from the event payload, never through a shell.
-    const body = typeof pullRequest.body === 'string' ? pullRequest.body : '';
     const templatePath = core.getInput('template-path').trim();
     const requireContent = getBoolean(core, 'require-section-content', 'true');
     if (requireContent === null) {
@@ -38469,6 +38509,13 @@ async function run({ core = core_namespaceObject, github = github_namespaceObjec
     }
     const octokit = github.getOctokit(core.getInput('token', { required: true }));
     const repo = github.context.repo;
+    const body = await readDescription({
+      octokit,
+      core,
+      repo,
+      pullRequest,
+      runAttempt: github.context.runAttempt,
+    });
     const at = { ...repo, ref: pullRequest.base.sha };
     /** @param {string | null} commentBody the comment to show, or null for none */
     const updateComment = async (commentBody) => {

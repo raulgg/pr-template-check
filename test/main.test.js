@@ -187,6 +187,14 @@ describe('run', () => {
     });
   });
 
+  it('checks the current description on a re-run', async () => {
+    const github = fakeGithub(files, { body: '## Summary\n## Why' });
+    github.context.runAttempt = 2;
+    github.octokit.rest.pulls = { get: async () => ({ data: { body: '## Summary\nx\n## Why\ny' } }) };
+    await run({ core, github });
+    expect(core.log.failed).toBeNull();
+  });
+
   it('fails outside pull request events', async () => {
     await run({ core, github: fakeGithub(files, null) });
     expect(core.log.failed).toMatch(/pull_request/);
