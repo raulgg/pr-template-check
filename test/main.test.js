@@ -139,6 +139,54 @@ describe('run', () => {
     );
   });
 
+  describe('skip-authors', () => {
+    const failing = { body: '' };
+
+    it('skips an author that matches exactly, without reading the template', async () => {
+      core = fakeCore({ 'skip-authors': 'dependabot[bot]' });
+      const github = fakeGithub(files, { ...failing, user: { login: 'dependabot[bot]' } });
+      await run({ core, github });
+      expect(core.log.failed).toBeNull();
+      expect(core.log.notices).toEqual(['Skipped: the pull request author dependabot[bot] is in skip-authors.']);
+      expect(github.octokit.calls).toEqual([]);
+    });
+
+    it('matches the login case-insensitively', async () => {
+      core = fakeCore({ 'skip-authors': 'DEPENDABOT[bot]' });
+      await run({ core, github: fakeGithub(files, { ...failing, user: { login: 'Dependabot[Bot]' } }) });
+      expect(core.log.failed).toBeNull();
+      expect(core.log.notices).toHaveLength(1);
+    });
+
+    it('supports a * wildcard', async () => {
+      core = fakeCore({ 'skip-authors': '*[bot]' });
+      await run({ core, github: fakeGithub(files, { ...failing, user: { login: 'renovate[bot]' } }) });
+      expect(core.log.failed).toBeNull();
+      expect(core.log.notices).toEqual(['Skipped: the pull request author renovate[bot] is in skip-authors.']);
+    });
+
+    it('accepts commas and newlines mixed, with whitespace', async () => {
+      core = fakeCore({ 'skip-authors': ' octocat ,\n  release-bot , \n renovate[bot]\n' });
+      await run({ core, github: fakeGithub(files, { ...failing, user: { login: 'release-bot' } }) });
+      expect(core.log.failed).toBeNull();
+      expect(core.log.notices).toHaveLength(1);
+    });
+
+    it('still checks an author that does not match', async () => {
+      core = fakeCore({ 'skip-authors': '*[bot], release-bot' });
+      await run({ core, github: fakeGithub(files, { ...failing, user: { login: 'octocat' } }) });
+      expect(core.log.notices).toEqual([]);
+      expect(core.log.failed).toMatch(/2 missing/);
+    });
+
+    it('skips nobody when the input is empty', async () => {
+      core = fakeCore({ 'skip-authors': '' });
+      await run({ core, github: fakeGithub(files, { ...failing, user: { login: 'dependabot[bot]' } }) });
+      expect(core.log.notices).toEqual([]);
+      expect(core.log.failed).toMatch(/2 missing/);
+    });
+  });
+
   it('fails outside pull request events', async () => {
     await run({ core, github: fakeGithub(files, null) });
     expect(core.log.failed).toMatch(/pull_request/);

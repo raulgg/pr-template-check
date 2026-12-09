@@ -104,7 +104,31 @@ With no template, the action logs a notice and passes.
 | `template-path` | | Path to the template, or to a folder of templates, in the repository. Overrides the search. The check fails when nothing is at this path. |
 | `require-section-content` | `true` | Whether each template section must be filled in. Set it to `false` to check only the headings and their order, for example when a template has sections meant to stay as written. |
 | `comment` | `false` | Whether to comment on the pull request when the check fails, and delete the comment once it passes. It needs `pull-requests: write`. See [Comment on the pull request](#comment-on-the-pull-request). |
+| `skip-authors` | | Pull request authors to skip, as logins separated by commas or newlines. Matching ignores case, and `*` matches any characters. For a skipped author, the action logs a notice and passes without reading the template. See [Skipping bots](#skipping-bots). |
 | `token` | `${{ github.token }}` | Token that reads the template. It needs `contents: read`, and `pull-requests: write` when `comment` is `true`. |
+
+## Skipping bots
+
+Pull requests from Dependabot, Renovate, release bots and similar don't follow your template. To pass them, list their logins in `skip-authors`. `*[bot]` matches every GitHub App bot:
+
+```yaml
+      - uses: raulgg/pr-template-check@v1
+        with:
+          skip-authors: '*[bot]'
+```
+
+Bot accounts that aren't GitHub Apps have plain logins, so list them by name, for example `'*[bot], release-bot'`.
+
+Alternatively, skip the whole job with an `if:` on the job:
+
+```yaml
+jobs:
+  follows-template:
+    name: Follows the template
+    if: ${{ !endsWith(github.event.pull_request.user.login, '[bot]') }}
+```
+
+With `if:`, the check shows as skipped instead of passed. Rulesets treat a skipped required check as passing, so the pull request can still merge. With `skip-authors`, the check runs and passes, and the log names the skipped author.
 
 ## Make the check required
 
@@ -147,6 +171,7 @@ The source is split by intent:
 - `src/messages.js` words each problem, for the annotations and the comment.
 - `src/comment.js` builds the pull request comment.
 - `src/pr-comment.js` creates, edits and deletes the comment through the API.
+- `src/authors.js` matches the pull request author against `skip-authors`.
 - `src/main.js` reads the event and inputs, and reports the result.
 
 ## License
