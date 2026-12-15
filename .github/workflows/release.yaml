@@ -1,0 +1,89 @@
+# Releases a vX.Y.Z tag: checks the tagged commit, creates a GitHub Release with
+# generated notes, and moves the major tag vX to the same commit.
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the tagged commit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Check the tag
+        run: |
+          if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$GITHUB_REF_NAME is not a vX.Y.Z tag."
+            exit 1
+          fi
+          version="$(node -p "require('./package.json').version")"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::package.json has version $version, but the tag is $GITHUB_REF_NAME. Bump package.json first."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME isn't on main. Tag a commit on main."
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - name: Rebuild dist
+        run: npm run build
+      - name: Fail if dist is out of date
+        run: |
+          if [ -n "$(git status --porcelain -- dist)" ]; then
+            git status --short -- dist
+            echo "::error::dist/ is out of date at $GITHUB_REF_NAME."
+            exit 1
+          fi
+
+  release:
+    name: Create the release and move the major tag
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and push the major tag
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # A GitHub Release doesn't go to the Marketplace unless someone publishes
+      # it there from the web UI, so this release stays off the Marketplace.
+      - name: Create the release
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+      - name: Move the major tag
+        run: |
+          major="${GITHUB_REF_NAME%%.*}"
+          # Only the newest vX.Y.Z of the major moves vX, so a patch to an
+          # older minor doesn't move it backwards.
+          newest="$(git tag --list "$major.*.*" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+          if [ "$newest" != "$GITHUB_REF_NAME" ]; then
+            echo "::notice::$newest is newer than $GITHUB_REF_NAME, so $major stays where it is."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git tag --force --annotate "$major" --message "$major ($GITHUB_REF_NAME)" "$GITHUB_SHA"
+          git push --force origin "refs/tags/$major"
+          echo "::notice::Moved $major to $GITHUB_REF_NAME."

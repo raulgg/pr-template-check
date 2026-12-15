@@ -161,7 +161,7 @@ npm test
 npm run build   # writes dist/, which is committed
 ```
 
-CI runs the tests and fails when `dist/` is out of date.
+CI runs the tests, `npm run lint` and `npm run typecheck`, and fails when `dist/` is out of date. See [CONTRIBUTING.md](CONTRIBUTING.md) for Dependabot updates and releases.
 
 The source is split by intent:
 

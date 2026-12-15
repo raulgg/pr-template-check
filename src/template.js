@@ -56,7 +56,7 @@ async function readFile(octokit, at, path) {
  * The Markdown templates in a PULL_REQUEST_TEMPLATE folder, sorted by path.
  * @param {Octokit} octokit
  * @param {Location} at
- * @param {{ path: string }[]} entries
+ * @param {{ type: string, name: string, path: string }[]} entries
  */
 async function readFolder(octokit, at, entries) {
   const files = entries

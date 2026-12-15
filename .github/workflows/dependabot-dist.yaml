@@ -1,0 +1,92 @@
+# Dependabot doesn't rebuild dist/, so a dependency bump fails CI's dist check.
+# This workflow rebuilds dist/ on Dependabot pull requests, commits it, and runs
+# CI again on the new commit.
+#
+# A push made with GITHUB_TOKEN doesn't trigger pull_request workflows, so CI
+# wouldn't run on the new head. GITHUB_TOKEN can still trigger workflow_dispatch,
+# so the commit job dispatches CI on the branch. Its "Test and check dist" check
+# lands on the new head commit, where required checks look for it.
+name: Dependabot dist
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: dependabot-dist-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Rebuild dist
+    if: >-
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    # Runs the updated dependencies' code, so it gets a read-only token.
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Check whether dist changed
+        id: diff
+        run: |
+          if [ -n "$(git status --porcelain -- dist)" ]; then
+            git status --short -- dist
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.diff.outputs.changed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          retention-days: 1
+
+  commit:
+    name: Commit dist
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    # Runs no dependency code: it only commits the files the build job made.
+    permissions:
+      contents: write # push the dist commit to the Dependabot branch
+      actions: write # dispatch CI on the new commit
+    env:
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: rm -rf dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - name: Commit and push dist
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A dist
+          git commit -m 'build: rebuild dist'
+          # No force: if Dependabot pushed in the meantime, this fails and the
+          # run for the newer commit takes over.
+          git push origin "HEAD:refs/heads/$HEAD_REF"
+      - name: Run CI on the new commit
+        run: gh workflow run ci.yaml --repo "$GITHUB_REPOSITORY" --ref "$HEAD_REF"

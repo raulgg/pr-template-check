@@ -22,3 +22,5 @@ jobs:
       - uses: ./
         with:
           comment: true
+          # Dependabot's descriptions don't follow the template.
+          skip-authors: dependabot[bot]
