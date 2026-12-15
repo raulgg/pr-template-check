@@ -36,7 +36,9 @@ jobs:
       - uses: raulgg/pr-template-check@v1
 ```
 
-The `edited` type runs the check again whenever someone edits the description. Re-running a failed job uses the description from the original event, so edit the description to run the check again.
+The `edited` type runs the check again whenever someone edits the description.
+
+A re-run of a job reuses the original event, so the action reads the current description through the API instead. In a public repository, `contents: read` is enough for this. In a private repository, add `pull-requests: read`; without it, a re-run warns and checks the description from the original event. Editing the description always checks the current one.
 
 ## Comment on the pull request
 
@@ -105,7 +107,7 @@ With no template, the action logs a notice and passes.
 | `require-section-content` | `true` | Whether each template section must be filled in. Set it to `false` to check only the headings and their order, for example when a template has sections meant to stay as written. |
 | `comment` | `false` | Whether to comment on the pull request when the check fails, and delete the comment once it passes. It needs `pull-requests: write`. See [Comment on the pull request](#comment-on-the-pull-request). |
 | `skip-authors` | | Pull request authors to skip, as logins separated by commas or newlines. Matching ignores case, and `*` matches any characters. For a skipped author, the action logs a notice and passes without reading the template. See [Skipping bots](#skipping-bots). |
-| `token` | `${{ github.token }}` | Token that reads the template. It needs `contents: read`, and `pull-requests: write` when `comment` is `true`. |
+| `token` | `${{ github.token }}` | Token that reads the template. It needs `contents: read`, `pull-requests: read` for re-runs in private repositories, and `pull-requests: write` when `comment` is `true`. |
 
 ## Skipping bots
 
@@ -151,7 +153,7 @@ With the GitHub CLI, add this rule to the ruleset's `rules`:
 
 ## Security
 
-The description comes from the event payload and never passes through a shell. By default, the action only reads repository contents, so `permissions: contents: read` is enough. With `comment: true`, it also needs `pull-requests: write`, and only creates, edits and deletes its own comment. The action never checks out or runs the pull request's code.
+The description comes from the event payload, or from the API on a re-run, and never passes through a shell. By default, the action only reads repository contents, so `permissions: contents: read` is enough. With `comment: true`, it also needs `pull-requests: write`, and only creates, edits and deletes its own comment. The action never checks out or runs the pull request's code.
 
 ## Development
 

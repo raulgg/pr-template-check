@@ -36,8 +36,9 @@ inputs:
     default: ''
   token:
     description: >-
-      Token that reads the template from the base commit. It needs contents read access, and
-      pull-requests write access when the comment input is true.
+      Token that reads the template from the base commit. It needs contents read access,
+      pull-requests read access to read the current description on re-runs in private
+      repositories, and pull-requests write access when the comment input is true.
     required: false
     default: ${{ github.token }}
 runs:

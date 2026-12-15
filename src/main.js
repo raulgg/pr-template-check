@@ -7,6 +7,7 @@ import * as actionsGithub from '@actions/github';
 import { matchAuthor, parseAuthorPatterns } from './authors.js';
 import { buildComment } from './comment.js';
 import { compareWithAny, formatHeading } from './compare.js';
+import { readDescription } from './description.js';
 import { describeProblems, describeResult } from './messages.js';
 import { syncComment } from './pr-comment.js';
 import { findTemplates, readTemplatePath } from './template.js';
@@ -99,8 +100,6 @@ export async function run({ core = actionsCore, github = actionsGithub } = {}) {
       return;
     }
 
-    // The description comes from the event payload, never through a shell.
-    const body = typeof pullRequest.body === 'string' ? pullRequest.body : '';
     const templatePath = core.getInput('template-path').trim();
     const requireContent = getBoolean(core, 'require-section-content', 'true');
     if (requireContent === null) {
@@ -114,6 +113,13 @@ export async function run({ core = actionsCore, github = actionsGithub } = {}) {
     }
     const octokit = github.getOctokit(core.getInput('token', { required: true }));
     const repo = github.context.repo;
+    const body = await readDescription({
+      octokit,
+      core,
+      repo,
+      pullRequest,
+      runAttempt: github.context.runAttempt,
+    });
     const at = { ...repo, ref: pullRequest.base.sha };
     /** @param {string | null} commentBody the comment to show, or null for none */
     const updateComment = async (commentBody) => {
